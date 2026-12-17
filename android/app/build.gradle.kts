@@ -13,10 +13,24 @@ android {
         applicationId = "com.xmz28.carwithin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.2.0"
+        // CI 可用 -PcarwithinVersionCode / -PcarwithinVersionName 覆盖，本地构建沿用发布号。
+        versionCode = (providers.gradleProperty("carwithinVersionCode").orNull?.toIntOrNull()) ?: 12
+        versionName = providers.gradleProperty("carwithinVersionName").orNull ?: "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // 配置了签名密钥的环境（GitHub Secrets）使用正式签名，否则用调试签名，保证产物可直接安装。
+    val releaseKeystore = System.getenv("CARWITHIN_KEYSTORE")
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("CARWITHIN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CARWITHIN_KEY_ALIAS")
+                keyPassword = System.getenv("CARWITHIN_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -24,6 +38,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release")
+            else signingConfigs.getByName("debug")
         }
     }
     packaging {
