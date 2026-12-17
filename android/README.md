@@ -50,11 +50,14 @@ CarWithin 在同一台 Android 手机上接收系统 CarLife 画面，支持手�
 
 请停车操作，先退出原厂投屏应用。以下实验档已用 Android 手机和模拟仪表验证协议流程，实车表现仍待确认。
 
+- **三阳 哈士奇150（HUSKY 150）** 属于亿连 EasyConn 方案：退出原厂投屏，手机加入车机热点 `EASYCONN_5G-xxxx`（默认密码 `12345678`），在「当前输出」选择三阳档位后点「使用当前 Wi-Fi 热点（AP）」，默认网关 `192.168.49.1`。车机把媒体尺寸协商为 800×352，本档默认用 1600×704 超采样源画布，缩到面板后文字更清晰。若画面比例或清晰度不合适，可在「输出设置 → 画面分辨率」按车机协商尺寸的整数倍手动修改。
 - **五羊本田 NWZ150 七寸** 使用 1024×600 起始画布。请核对热点或 Wi-Fi Direct 名称以 `NWZ150-` 或 `DIRECT-go-NWZ150-` 开头，另有独立的 NWG150 档。
 - **高金 STORR500 铁甲蛹** 加入仪表热点，在输出设置中填写该热点的网关 IPv4。480×638 面板按 480×624 竖屏协商。
 - **无极 DS625X 2026 款** 退出咕咕行投屏后加入仪表热点。请核对网关，默认值为 `192.168.13.1`。凯越 625X 请选凯越品牌下的独立档。
 - **钱江骁 600 24 款** 在仪表互联页扫描形如 `qj-5G-XXXX` 的设备，核对名称和 MAC 后选择。该档按 800×480 开始协商。
 - **豪爵 UFR150 VVL、钱江赛 600RS 竞技版、凯越 800X 23 款旅行版** 保留 P2P 手动选择，也可以加入仪表热点并填写实际网关。每款车型单独保存网关。
+
+所有仪表档位都可以在「输出设置 → 画面分辨率」手动修改源画布宽高，设置按档位分别保存。修改只影响 CarLife 源画布，仪表仍按车机协商尺寸出画，因此建议保持与协商尺寸相同的宽高比；协议固定尺寸的档位会直接拒绝无效值，点「恢复预设」可还原。
 
 ### Android 1.2.0 自适应画布
 
@@ -123,5 +126,7 @@ BMS 继续仅读取数据。1.0.10 完善部分设备的保护、告警及 MOS �
 ```
 
 Linux 或 macOS 使用 ./gradlew，参数相同。Debug APK 位于 app/build/outputs/apk/debug/。正式发行包使用发布者自己的发行签名；应用版本和构建号定义在 app/build.gradle.kts。
+
+推送 `android-v*` 标签或手动运行 `Android release` 工作流，会在 GitHub Actions 中执行 `assembleRelease` 并上传可安装的 Release APK，标签触发时同时创建 Release。工作流读取 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四个 Secrets 使用正式签名；未配置时回退调试签名，产物可直接安装。
 
 代码按仓库的 [AGPL-3.0](../LICENSE) 发布。复用模块和第三方文本见 [Android 第三方声明](https://github.com/xmz28/CarWithin/blob/android-v1.2.0/android/THIRD_PARTY_NOTICES.md)。

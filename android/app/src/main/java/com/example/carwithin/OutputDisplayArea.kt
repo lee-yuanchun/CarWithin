@@ -34,10 +34,10 @@ internal data class OutputDisplayArea(val left: Int = 0, val right: Int = 0, val
 internal fun OutputDisplayAreaDialog(
     model: InstrumentModel,
     initial: OutputDisplayArea,
+    profile: StreamProfile = requireNotNull(model.profile),
     dismiss: () -> Unit,
     apply: (OutputDisplayArea) -> Unit,
 ) {
-    val profile = requireNotNull(model.profile)
     val width = profile.width()
     val height = profile.height()
     var area by remember(model, initial) { mutableStateOf(initial) }

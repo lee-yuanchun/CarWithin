@@ -58,6 +58,25 @@ class PxcPresetTest {
         }
     }
 
+    @Test fun symHuskyKeepsEasyConnContractAndManualCanvas() {
+        val model = InstrumentModel.SYM_HUSKY_150
+        val profile = requireNotNull(model.profile)
+        assertEquals(1600 to 704, profile.let { it.width() to it.height() })
+        assertEquals(StreamProfile.Transport.SYM_HUSKY_TCP, profile.transport())
+        assertTrue(profile.easyConn())
+        assertTrue(profile.symHusky())
+        assertEquals("net.easyconn.carman.motofun", profile.pxcPackage("fallback"))
+        assertEquals("192.168.49.1", model.apGateway)
+        assertTrue(model.matches("EASYCONN_5G-1234"))
+        assertTrue(model.matchesP2p("EASYCONN_5G-1234", false))
+        // 手动分辨率只换宽高，传输与编码参数保持不变；奇数尺寸仍被拦截。
+        val manual = profile.withSize(800, 352)
+        assertEquals(800 to 352, manual.let { it.width() to it.height() })
+        assertEquals(profile.transport(), manual.transport())
+        assertEquals(profile.bitrate(), manual.bitrate())
+        assertThrows(IllegalArgumentException::class.java) { profile.withSize(801, 352) }
+    }
+
     @Test fun xiao600FilterDoesNotBroadenOtherModels() {
         val m = InstrumentModel.QJ_XIAO_600_2024
         assertTrue(m.matchesP2p("qj-5G-a012", false))

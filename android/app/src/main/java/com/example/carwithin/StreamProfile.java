@@ -8,7 +8,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public enum Scale { FIT, CROP, STRETCH }
     /** DIRECT sends the private RTP straight to UDP 5012 (five-inch / 4.3-inch). KCP wraps it in
      *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port. */
-    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP, KOVE_800X_EY_TCP, EASYCONN_TCP, NS150LA_TCP, NS150GX_TCP, NS125LA_TCP, RT150E_TCP, THINKERRIDE_TCP, EASYCONN_BLE_TCP, CFMOTO_800MTX_TCP, ZONTES_150D_TCP, NWT150_PRO_2025_TCP, ZXMOTO_820R_TCP, UFR150VVL_TCP, QJ600RS_TCP, KOVE800X_TRAVEL23_TCP, RC401_TCP, VOGE_SR250GT_TCP, ZXMOTO_500RR_TCP, PXC_HEARTBEAT_TCP, STORR500_TCP, PXC_LEGACY, PXC_NK_ADVANCED, PXC_552X_25 }
+    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP, KOVE_800X_EY_TCP, EASYCONN_TCP, NS150LA_TCP, NS150GX_TCP, NS125LA_TCP, RT150E_TCP, THINKERRIDE_TCP, EASYCONN_BLE_TCP, CFMOTO_800MTX_TCP, ZONTES_150D_TCP, NWT150_PRO_2025_TCP, ZXMOTO_820R_TCP, UFR150VVL_TCP, QJ600RS_TCP, KOVE800X_TRAVEL23_TCP, RC401_TCP, VOGE_SR250GT_TCP, ZXMOTO_500RR_TCP, PXC_HEARTBEAT_TCP, STORR500_TCP, PXC_LEGACY, PXC_NK_ADVANCED, PXC_552X_25, SYM_HUSKY_TCP }
     public StreamProfile(int width,int height,int fps,int bitrate,int rotation,Scale scale) {
         this(width,height,fps,bitrate,rotation,scale,Codec.H264,80,Transport.DIRECT,false);
     }
@@ -62,6 +62,8 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         return new StreamProfile(width,height,fps,bitrate,0,Scale.FIT,Codec.H264,80,variant);
     }
     boolean rc401(){return transport==Transport.RC401_TCP;}
+    /** 三阳 哈士奇150（EASYCONN_5G 热点）：复用 EasyConn 握手，媒体/视频端口仍由车机回连 10921/10920。 */
+    boolean symHusky(){return transport==Transport.SYM_HUSKY_TCP;}
     boolean hondaWake(){return transport==Transport.NS150LA_TCP || transport==Transport.NS150GX_TCP;}
     boolean hondaTft(){return transport==Transport.NS125LA_TCP || transport==Transport.RT150E_TCP;}
     boolean nwt150Pro2025(){return transport==Transport.NWT150_PRO_2025_TCP;}
@@ -78,8 +80,10 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     boolean controlHeartbeat(){return legacyPxc() || usesMtxHandshake() || qj600Rs() || transport==Transport.PXC_HEARTBEAT_TCP;}
     boolean binaryClock(){return qj600Rs() || travel23();}
     boolean easyConn(){return legacyPxc() || transport==Transport.EASYCONN_TCP || transport==Transport.PXC_HEARTBEAT_TCP || storr500() || hondaWake() || hondaTft() || easyConnBle() || usesMtxHandshake() || zontes150D() || nwt150Pro2025()
-        || ufr150Vvl() || qj600Rs() || travel23() || rc401();}
+        || ufr150Vvl() || qj600Rs() || travel23() || rc401() || symHusky();}
     String pxcPackage(String fallback) {
+        // 三阳 150 的实车抓包与 fork 实现均以该包名完成 0x10010 身份应答。
+        if (symHusky()) return "net.easyconn.carman.motofun";
         if (legacyPxc()) return "com.cfmoto.cfmotointernational";
         if (rc401()) return "net.easyconn.carman.neutral";
         if (ufr150Vvl()) return "com.steelmate.hjcnmoto";
@@ -138,7 +142,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         if(usesNewZeehoMedia()) return reportedWidth==width && reportedHeight==height;
         return reportedWidth==1024 && (reportedHeight==480 || reportedHeight==488);
     }
-    public String label(){return transport==Transport.EASYCONN_BLE_TCP?"EasyConn BLE H.264 / TCP":transport==Transport.THINKERRIDE_TCP?"ThinkerRide H.264 / TCP":transport==Transport.ZEEHO_SE_PLUS_TCP?"极核 SE+ 5/5.5 寸 H.264 / TCP":transport==Transport.ZEEHO_AE2_TCP?"极核 AE2 Pro 5 寸 H.264 / TCP":transport==Transport.ZEEHO_TCP?(width==1600?"极核 AE3 / AE3i 5 寸 H.264 / TCP":"极核 6.2 寸 H.264 / TCP"):transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
+    public String label(){return transport==Transport.SYM_HUSKY_TCP?"三阳 EasyConn H.264 / TCP":transport==Transport.EASYCONN_BLE_TCP?"EasyConn BLE H.264 / TCP":transport==Transport.THINKERRIDE_TCP?"ThinkerRide H.264 / TCP":transport==Transport.ZEEHO_SE_PLUS_TCP?"极核 SE+ 5/5.5 寸 H.264 / TCP":transport==Transport.ZEEHO_AE2_TCP?"极核 AE2 Pro 5 寸 H.264 / TCP":transport==Transport.ZEEHO_TCP?(width==1600?"极核 AE3 / AE3i 5 寸 H.264 / TCP":"极核 6.2 寸 H.264 / TCP"):transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
     public String encode(){return width+","+height+","+fps+","+bitrate+","+rotation+","+scale.ordinal()+","+codec.ordinal()+","+jpegQuality+","+transport.ordinal()+(qj550Es?",1":"");}
     public static StreamProfile decode(String text) {
         String[] v=text.split(",");
@@ -175,6 +179,10 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
             throw new IllegalArgumentException("宽高须为允许范围内的偶数，总像素不超过1920×1080");
         if(fps<5||fps>30||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
             throw new IllegalArgumentException("帧率5–30，码率250–8000kbps，旋转0/90/180/270度");
+    }
+    /** 按用户手动设置的源画布尺寸复制一份配置；协议固定尺寸仍由构造校验拦截。 */
+    public StreamProfile withSize(int width,int height) {
+        return new StreamProfile(width,height,fps,bitrate,rotation,scale,codec,jpegQuality,transport,qj550Es);
     }
     /** Output placement in display coordinates, independent of Android so scaling can be tested. */
     public float[] rect(int sourceWidth,int sourceHeight) {

@@ -132,6 +132,7 @@ import kotlinx.coroutines.launch
 
 // Keep supported brands and their presets in the order used by the iOS output menu.
 private val instrumentBrands = listOf(
+    "三阳" to listOf(InstrumentModel.SYM_HUSKY_150),
     "九号" to listOf(InstrumentModel.NINEBOT_JPEG, InstrumentModel.NINEBOT_FIVE, InstrumentModel.NINEBOT_SEVEN),
     "台铃" to listOf(InstrumentModel.TAILING),
     "极核" to listOf(InstrumentModel.ZEEHO, InstrumentModel.ZEEHO_AE5I, InstrumentModel.ZEEHO_SEPLUS, InstrumentModel.ZEEHO_AE2, InstrumentModel.ZEEHO_AE4I, InstrumentModel.ZEEHO_AE6, InstrumentModel.ZEEHO_AE3),
@@ -596,7 +597,7 @@ class MainActivity : ComponentActivity() {
                                 Page.BATTERY_SUPPORT -> if (service != null) BatterySupportSettings(service)
                                 Page.BATTERY_CARD -> if (service != null) {
                                     val frame by service.batteryCard.frame.collectAsState()
-                                    BatteryCardSettings(frame.config, frame.reading, state.model.profile,
+                                    BatteryCardSettings(frame.config, frame.reading, service.profileFor(state.model),
                                         onFields = { page = Page.BATTERY_FIELDS }, update = service.batteryCard::update)
                                 }
                                 Page.BATTERY_FIELDS -> if (service != null) {
@@ -1204,12 +1205,18 @@ class MainActivity : ComponentActivity() {
             return
         }
         var editingArea by remember(state.model) { mutableStateOf(false) }
+        var editingSize by remember(state.model) { mutableStateOf(false) }
         var readingInstrumentQr by remember(state.model) { mutableStateOf(false) }
         if (readingInstrumentQr) InstrumentQrDialog { readingInstrumentQr = false }
         Group("输出设置") {
             ModelSelector(service, state)
             Rule()
             Setting(Icons.Outlined.Build, Gray, "显示区域", enabled = !state.outputRunning) { editingArea = true }
+            Rule()
+            val canvasSize = service.streamSize(state.model)
+            Setting(Icons.Outlined.Build, Blue, "画面分辨率",
+                "${canvasSize.first}×${canvasSize.second}" + if (service.hasCustomStreamSize(state.model)) "（已修改）" else "（预设）",
+                enabled = !state.outputRunning) { editingSize = true }
             Rule()
             Setting(Icons.Outlined.CheckCircle, Blue, state.connection)
             Rule()
@@ -1290,11 +1297,81 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (editingArea) {
-            OutputDisplayAreaDialog(state.model, service.displayArea(state.model), dismiss = { editingArea = false }) {
+            OutputDisplayAreaDialog(state.model, service.displayArea(state.model),
+                service.profileFor(state.model) ?: requireNotNull(state.model.profile),
+                dismiss = { editingArea = false }) {
                 service.saveDisplayArea(state.model, it)
                 editingArea = false
             }
         }
+        if (editingSize) {
+            StreamSizeDialog(
+                model = state.model,
+                current = service.streamSize(state.model),
+                preset = state.model.profile?.let { it.width() to it.height() } ?: (848 to 480),
+                custom = service.hasCustomStreamSize(state.model),
+                dismiss = { editingSize = false },
+                apply = { width, height -> service.saveStreamSize(state.model, width, height) },
+                reset = { service.resetStreamSize(state.model) },
+            )
+        }
+    }
+
+    /** 手动源画布尺寸：只改 CarLife 画面，仪表仍按车机协商尺寸出画。 */
+    @Composable
+    private fun StreamSizeDialog(
+        model: InstrumentModel,
+        current: Pair<Int, Int>,
+        preset: Pair<Int, Int>,
+        custom: Boolean,
+        dismiss: () -> Unit,
+        apply: (Int, Int) -> String?,
+        reset: () -> Unit,
+    ) {
+        var width by remember(model) { mutableStateOf(current.first.toString()) }
+        var height by remember(model) { mutableStateOf(current.second.toString()) }
+        var error by remember(model) { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("画面分辨率 · ${model.title}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("只修改 CarLife 源画布。仪表仍按车机协商尺寸出画，宽高比与协商尺寸一致时最清晰。预设 ${preset.first}×${preset.second}。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = width, singleLine = true,
+                        onValueChange = { width = it.filter(Char::isDigit).take(4) },
+                        label = { Text("宽度") },
+                        modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(
+                        value = height, singleLine = true,
+                        onValueChange = { height = it.filter(Char::isDigit).take(4) },
+                        label = { Text("高度") },
+                        modifier = Modifier.fillMaxWidth())
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val w = width.toIntOrNull()
+                    val h = height.toIntOrNull()
+                    if (w == null || h == null || w < 64 || h < 64 || w > 2048 || h > 2048 || w % 2 != 0 || h % 2 != 0) {
+                        error = "宽高须为 64–2048 之间的偶数"
+                    } else {
+                        val message = apply(w, h)
+                        if (message == null) dismiss() else error = message
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                Row {
+                    if (custom) TextButton(onClick = { reset(); dismiss() }) { Text("恢复预设") }
+                    TextButton(onClick = dismiss) { Text("取消") }
+                }
+            },
+        )
     }
 
     @Composable

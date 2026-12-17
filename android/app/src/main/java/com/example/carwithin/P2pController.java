@@ -150,8 +150,15 @@ public final class P2pController {
 
     private boolean matchesGroup(WifiP2pGroup group) {
         WifiP2pDevice owner=group.getOwner();
-        return !group.isGroupOwner() && owner!=null &&
-                target.matchesOwner(owner.deviceName,group.getNetworkName(),owner.deviceAddress);
+        if (group.isGroupOwner() || owner==null) return false;
+        if (target.matchesOwner(owner.deviceName,group.getNetworkName(),owner.deviceAddress)) return true;
+        // 三阳等 EasyConn 仪表组名与已选名称不一定逐字一致，仅按 EASYCONN 前缀兜底核对。
+        if (target.name().toUpperCase(java.util.Locale.ROOT).startsWith("EASYCONN")) {
+            String device=owner.deviceName==null?"":owner.deviceName.toUpperCase(java.util.Locale.ROOT);
+            String net=group.getNetworkName()==null?"":group.getNetworkName().toUpperCase(java.util.Locale.ROOT);
+            return device.contains("EASYCONN")||net.contains("EASYCONN");
+        }
+        return false;
     }
 
     private void updateStatus(String message) {
@@ -187,6 +194,11 @@ public final class P2pController {
                     return;
                 }
                 if(info.isGroupOwner||!matchesGroup(group)) {
+                    WifiP2pDevice owner=group.getOwner();
+                    listener.log("P2P 核对失败：isGO="+info.isGroupOwner
+                            +" ownerName="+(owner==null?"null":owner.deviceName)
+                            +" ownerMac="+(owner==null?"null":owner.deviceAddress)
+                            +" net="+group.getNetworkName());
                     fail("P2P 组主身份与所选仪表不符，连接未通过核对");
                     return;
                 }

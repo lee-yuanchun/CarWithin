@@ -70,11 +70,11 @@ internal fun resolveCarLifeCanvas(
     model: InstrumentModel,
     phoneWidth: Int,
     phoneHeight: Int,
+    profile: StreamProfile? = model.profile,
 ): Pair<Int, Int> = when (mode) {
     CarLifeResolutionMode.PHONE_PROPORTIONAL ->
         proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true)
     CarLifeResolutionMode.INSTRUMENT_SMOOTH -> {
-        val profile = model.profile
         if (profile != null) {
             val maxLong = maxOf(1104, maxOf(profile.width(), profile.height())).coerceAtMost(1920)
             val maxShort = maxOf(720, minOf(profile.width(), profile.height())).coerceAtMost(1080)
@@ -82,7 +82,6 @@ internal fun resolveCarLifeCanvas(
         } else proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true, maxLong = 1280, maxShort = 720)
     }
     CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL -> {
-        val profile = model.profile
         if (profile != null) proportionalCanvasSize(profile.width(), profile.height(), forceLandscape = false)
         else proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true)
     }
@@ -327,7 +326,7 @@ class ProjectionService : Service() {
         val savedResMode = CarLifeResolutionMode.entries.find { it.name == savedResKey }
             ?: defaultCarLifeResolutionMode(initialModel)
         val (phoneW, phoneH) = phoneScreenSize()
-        val (canvasW, canvasH) = resolveCarLifeCanvas(savedResMode, initialModel, phoneW, phoneH)
+        val (canvasW, canvasH) = resolveCarLifeCanvas(savedResMode, initialModel, phoneW, phoneH, profileFor(initialModel))
         mutableState.update {
             it.copy(fps = settings.getInt("fps", DEFAULT_CARLIFE_FPS).takeIf { fps -> fps in carLifeFrameRates } ?: DEFAULT_CARLIFE_FPS,
                 resolutionMode = savedResMode,
@@ -554,18 +553,35 @@ class ProjectionService : Service() {
         val candidates = connectivity.allNetworks.mapNotNull { network ->
             if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) return@mapNotNull null
             val properties = connectivity.getLinkProperties(network) ?: return@mapNotNull null
-            val gateway = if (model.usesThinkerRide) null else {
-                properties.routes.firstNotNullOfOrNull { candidate ->
+            // 三阳等 EasyConn 热点：同时存在 p2p 接口时只认热点链路；本机地址不能当作仪表网关。
+            if (model.isSymHusky && properties.interfaceName?.startsWith("p2p", ignoreCase = true) == true) return@mapNotNull null
+            val local = properties.linkAddresses.firstNotNullOfOrNull { it.address as? Inet4Address } ?: return@mapNotNull null
+            if (model.isSymHusky && local.hostAddress == address) return@mapNotNull null
+            var gateway: Inet4Address? = null
+            if (!model.usesThinkerRide) {
+                gateway = properties.routes.firstNotNullOfOrNull { candidate ->
                     val ip = candidate.gateway as? Inet4Address
-                    ip?.takeIf { candidate.isDefaultRoute && (address == null || ip.hostAddress == address) }
-                } ?: return@mapNotNull null
+                    ip?.takeIf {
+                        !ip.isAnyLocalAddress &&
+                            (candidate.isDefaultRoute || model.isSymHusky) &&
+                            (address == null || ip.hostAddress == address)
+                    }
+                }
+                // 部分车机热点不发布默认路由，按仪表网段或热点名确认后再使用所选网关。
+                if (gateway == null && model.isSymHusky && address != null) {
+                    val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+                    val ssid = runCatching { wifi.connectionInfo.ssid }.getOrNull()?.removeSurrounding("\"")
+                    if (local.hostAddress?.startsWith("192.168.49.") == true || model.matches(ssid)) {
+                        gateway = runCatching { java.net.InetAddress.getByName(address) as Inet4Address }.getOrNull()
+                    }
+                }
+                if (gateway == null) return@mapNotNull null
             }
             if (model.usesNamedAp) {
                 val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
                 val ssid = runCatching { wifi.connectionInfo.ssid }.getOrNull()?.removeSurrounding("\"")
                 if (!model.matches(ssid)) return@mapNotNull null
             }
-            val local = properties.linkAddresses.firstNotNullOfOrNull { it.address as? Inet4Address } ?: return@mapNotNull null
             P2pController.Route(null, properties.interfaceName.orEmpty(), local, gateway, network)
         }
         val target = if (model.usesThinkerRide) {
@@ -584,6 +600,9 @@ class ProjectionService : Service() {
         if (model.usesManualGateway) settings.edit().putString("gateway_" + model.name, address).apply()
         apRoute = true
         route = target
+        if (model.isSymHusky) {
+            record("三阳 AP 已连接：${target.iface()} 本机=${target.local().hostAddress} 网关=${target.remote()?.hostAddress}")
+        }
         mutableState.update { it.copy(connected = true, connection = "已连接仪表热点 · AP") }
         if (autoOutput) startOutput(false)
     }
@@ -626,7 +645,7 @@ class ProjectionService : Service() {
     internal fun selectResolutionMode(mode: CarLifeResolutionMode) {
         if (source != null || output != null) return
         val (phoneW, phoneH) = phoneScreenSize()
-        val (canvasW, canvasH) = resolveCarLifeCanvas(mode, state.value.model, phoneW, phoneH)
+        val (canvasW, canvasH) = resolveCarLifeCanvas(mode, state.value.model, phoneW, phoneH, profileFor(state.value.model))
         mutableState.update {
             it.copy(resolutionMode = mode, resolvedCanvasWidth = canvasW, resolvedCanvasHeight = canvasH)
         }
@@ -635,7 +654,46 @@ class ProjectionService : Service() {
 
     internal fun resolvedCanvasFor(mode: CarLifeResolutionMode, model: InstrumentModel = state.value.model): Pair<Int, Int> {
         val (phoneW, phoneH) = phoneScreenSize()
-        return resolveCarLifeCanvas(mode, model, phoneW, phoneH)
+        return resolveCarLifeCanvas(mode, model, phoneW, phoneH, profileFor(model))
+    }
+
+    private fun streamSizeKey(model: InstrumentModel) = "stream_size_${model.name}"
+
+    /** 当前生效的源画布尺寸：手动保存值优先，否则用档位预设。 */
+    internal fun streamSize(model: InstrumentModel): Pair<Int, Int> {
+        val saved = settings.getString(streamSizeKey(model), null)?.split('×')
+        val width = saved?.getOrNull(0)?.toIntOrNull()
+        val height = saved?.getOrNull(1)?.toIntOrNull()
+        if (width != null && height != null) return width to height
+        val preset = model.profile
+        return preset?.let { it.width() to it.height() } ?: (InstrumentOutput.WIDTH to InstrumentOutput.HEIGHT)
+    }
+
+    internal fun hasCustomStreamSize(model: InstrumentModel) = settings.contains(streamSizeKey(model))
+
+    /** 播放、画面与投屏会话统一使用这里返回的配置，保证手动分辨率在每个环节生效。 */
+    internal fun profileFor(model: InstrumentModel): StreamProfile? = model.profile?.let { preset ->
+        val size = streamSize(model)
+        if (size.first == preset.width() && size.second == preset.height()) preset
+        else runCatching { preset.withSize(size.first, size.second) }.getOrNull() ?: preset
+    }
+
+    /** 保存手动画布尺寸；返回错误文案，成功返回 null。 */
+    internal fun saveStreamSize(model: InstrumentModel, width: Int, height: Int): String? {
+        if (output != null || state.value.testPattern) return "投屏中不能修改画面分辨率"
+        val preset = model.profile ?: return "当前输出不支持画面分辨率设置"
+        val candidate = try {
+            preset.withSize(width, height)
+        } catch (error: IllegalArgumentException) {
+            return error.message ?: "画面分辨率无效"
+        }
+        settings.edit().putString(streamSizeKey(model), "${candidate.width()}×${candidate.height()}").apply()
+        return null
+    }
+
+    internal fun resetStreamSize(model: InstrumentModel) {
+        if (output != null || state.value.testPattern) return
+        settings.edit().remove(streamSizeKey(model)).apply()
     }
 
     private fun phoneScreenSize(): Pair<Int, Int> {
@@ -649,7 +707,7 @@ class ProjectionService : Service() {
     }
 
     internal fun displayArea(model: InstrumentModel) =
-        requireNotNull(model.profile).let { profile ->
+        requireNotNull(profileFor(model)).let { profile ->
             val saved = settings.getString("output_area_${model.name}", null)
             if (saved == null && model == InstrumentModel.KOVE_800X_HARD) OutputDisplayArea(bottom = 30)
             else OutputDisplayArea.decode(saved)
@@ -658,7 +716,7 @@ class ProjectionService : Service() {
 
     internal fun saveDisplayArea(model: InstrumentModel, area: OutputDisplayArea) {
         if (output != null || state.value.model != model) return
-        val profile = model.profile ?: return
+        val profile = profileFor(model) ?: return
         val bounded = area.bounded(profile.width(), profile.height())
         settings.edit().putString("output_area_${model.name}", bounded.encode()).apply()
     }
@@ -708,7 +766,7 @@ class ProjectionService : Service() {
             resolvedCanvasFor(state.value.resolutionMode)
         } else if (state.value.model.isInstrument) {
             val model = state.value.model
-            instrumentCanvas(checkNotNull(model.profile), displayArea(model))
+            instrumentCanvas(checkNotNull(profileFor(model)), displayArea(model))
         } else {
             InstrumentOutput.WIDTH to InstrumentOutput.HEIGHT
         }
@@ -853,7 +911,7 @@ class ProjectionService : Service() {
         if ((!testPattern && source == null) || output != null) return
         val settings = state.value
         val model = settings.model
-        val preset = model.profile ?: return
+        val preset = profileFor(model) ?: return
         val thinkerRideBle = if (model.usesThinkerRide) {
             val device = settings.thinkerRideDevice
             val message = when {
@@ -1385,7 +1443,7 @@ class ProjectionService : Service() {
             if ((instrumentDecoder != null) == enabled) return
             instrumentDecoder?.release()
             instrumentDecoder = if (enabled) {
-                val profile = state.value.model.profile
+                val profile = profileFor(state.value.model)
                 if (profile != null) H264Decoder(this, profile.width(), profile.height(), profile.fps() + 2)
                 else H264Decoder(this, 960, 960, 30)
             } else null
