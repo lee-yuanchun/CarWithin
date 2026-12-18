@@ -29,7 +29,9 @@ public final class P2pController {
     private Target target;
     private Route route;
     private int generation, verification;
-    private boolean closed, connecting, awaitingGroup, requestedConnection, scanning;
+    private boolean closed, connecting, awaitingGroup, requestedConnection, scanning, staleCleanupTried;
+    private String lastStatus;
+    private long lastStatusAt;
     private final BroadcastReceiver receiver=new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             String a=i.getAction();
@@ -115,8 +117,13 @@ public final class P2pController {
     }
 
     public void connect(Target wanted, boolean automatic, boolean existingOnly) {
+        connect(wanted,automatic,existingOnly,false);
+    }
+
+    private void connect(Target wanted, boolean automatic, boolean existingOnly, boolean afterCleanup) {
         if(!ready() || connecting)return;
         if(route!=null && route.target().equals(wanted))return;
+        if(!afterCleanup)staleCleanupTried=false;
         int gen=++generation;
         scanning=false;
         requestedConnection=false;
@@ -133,8 +140,25 @@ public final class P2pController {
             } else if(matchesGroup(group)) {
                 awaitingGroup=true;
                 verify(gen);
+            } else if(isOwnGroup(group) && !staleCleanupTried) {
+                // 手机自建的 DIRECT-ng 组常在上次 CarWith/投屏后残留，直接复用会一直核验失败。
+                staleCleanupTried=true;
+                updateStatus("检测到手机残留 P2P 组，正在清理后重试");
+                manager.removeGroup(channel,new WifiP2pManager.ActionListener() {
+                    @Override public void onSuccess(){
+                        main.postDelayed(()->{
+                            if(!current(gen))return;
+                            connecting=false;
+                            target=null;
+                            connect(wanted,automatic,existingOnly,true);
+                        },800);
+                    }
+                    @Override public void onFailure(int reason){
+                        if(current(gen))fail("已有其他 P2P 连接，请先在系统 Wi-Fi 设置中断开");
+                    }
+                });
             } else {
-                fail("已有其他 P2P 连接，请先在系统中断开后再连接仪表");
+                fail("已有其他 P2P 连接（"+group.getNetworkName()+"），请先在系统 Wi-Fi 设置中断开");
             }
         });
         main.postDelayed(()->{
@@ -142,6 +166,16 @@ public final class P2pController {
             if(requestedConnection && ready())manager.cancelConnect(channel,null);
             fail("P2P 连接超时，请检查仪表是否可连接后重试");
         },30000);
+    }
+
+    /** 本机作为组主或组名属于手机自身（DIRECT-ng-机型）时，视为可清理的残留组。 */
+    private boolean isOwnGroup(WifiP2pGroup group) {
+        if(group.isGroupOwner())return true;
+        WifiP2pDevice owner=group.getOwner();
+        String net=group.getNetworkName()==null?"":group.getNetworkName().toUpperCase(java.util.Locale.ROOT);
+        String model=Build.MODEL==null?"":Build.MODEL.toUpperCase(java.util.Locale.ROOT);
+        return (owner==null || owner.deviceName==null || owner.deviceName.trim().isEmpty())
+            && (net.startsWith("DIRECT-NG-") || (!model.isEmpty() && net.contains(model)));
     }
 
     private void findTarget(int gen, long deadline, boolean startDiscovery) {
@@ -190,8 +224,12 @@ public final class P2pController {
     }
 
     private void updateStatus(String message) {
+        long now=SystemClock.elapsedRealtime();
+        boolean repeated=message.equals(lastStatus) && now-lastStatusAt<2500;
+        lastStatus=message;
+        lastStatusAt=now;
         listener.connectionStatus(message,connecting);
-        listener.log(message);
+        if(!repeated)listener.log(message);
     }
 
     private void fail(String message) {

@@ -100,7 +100,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     // 源画布用 2 倍整数超采样 1600×704（同宽高比），缩到面板后文字不再发糊；可在「画面分辨率」手动改。
     // 帧率/码率沿用实车验证过的 20 FPS / 1.5 Mbps，超采样只影响 CarLife 源画面。
     SYM_HUSKY_150("三阳 哈士奇150（实验）",
-        StreamProfile.easyConn(1600, 704, 20, 1500000, StreamProfile.Transport.SYM_HUSKY_TCP));
+        StreamProfile.easyConn(1600, 704, 20, 2000000, StreamProfile.Transport.SYM_HUSKY_TCP));
 
     val isInstrument get() = profile != null
     val isShouqu get() = this == SHOUQU_43 || this == SHOUQU_FIVE || this == SHOUQU_FIVE_JPEG || this == SHOUQU_62

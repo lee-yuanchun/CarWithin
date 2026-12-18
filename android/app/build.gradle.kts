@@ -15,8 +15,8 @@ android {
         targetSdk = 36
         // CI 可用 -PcarwithinVersionCode / -PcarwithinVersionName 覆盖，本地构建沿用发布号。
         // 合并上游 1.2.1 后接续本分支已发布的 1.2.2（版本号 10202），保证安装包可覆盖升级。
-        versionCode = (providers.gradleProperty("carwithinVersionCode").orNull?.toIntOrNull()) ?: 10203
-        versionName = providers.gradleProperty("carwithinVersionName").orNull ?: "1.2.3"
+        versionCode = (providers.gradleProperty("carwithinVersionCode").orNull?.toIntOrNull()) ?: 10204
+        versionName = providers.gradleProperty("carwithinVersionName").orNull ?: "1.2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
