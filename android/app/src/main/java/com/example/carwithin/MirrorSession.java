@@ -283,13 +283,15 @@ public final class MirrorSession {
             final Kcp kcpRef=kcp;
             byte[] csd=new byte[0];ByteArrayOutputStream partial=new ByteArrayOutputStream();
             long partialPts=-1;boolean partialKey=false;int submitted=0;
-            long began=SystemClock.elapsedRealtime(),nextFrame=began,nextBeat=began+1000,nextSync=thinker==null?began+500:began,nextStats=began+1000,firstPts=-1,lastSubmittedAt=-1;
+            long began=SystemClock.elapsedRealtime(),nextFrame=began,nextBeat=began+1000,nextStats=began+1000,firstPts=-1,lastSubmittedAt=-1;
             Map<Integer,Long> probes=new LinkedHashMap<>();
             long lastStatsAt=began,lastSourceFrames=0,lastEncodedFrames=0,sourceFrames=0;
             record Pending(long captured,long ready,long drawStarted,long queued,boolean fresh) {}
             int appliedRate = bitrate;
             byte[] pendingVoge = null, lastVoge = null;
             boolean needVogeKey = true;
+            FrameStallRecovery recovery = new FrameStallRecovery();
+            boolean needRecoveryKey = false;
             Map<Long,Pending> inFlight=new HashMap<>();
             long conversionNs=0,conversionCount=0,codecNs=0,codecCount=0;
             long sourceNs=0,busNs=0,phoneNs=0,phoneMaxNs=0,freshCount=0,sendNs=0,sendMaxNs=0,sendCount=0;
@@ -316,9 +318,13 @@ public final class MirrorSession {
                 if(zx!=null) zx.checkHealth();
                 if(thinker!=null) thinker.checkHealth();
                 if(sq!=null) sq.checkHealth();
+                if (recovery.shouldRequest(now, needVogeKey || needRecoveryKey || keyCount == 0)) adjust(codec, 0, true);
+                if (recovery.takeStallNotice()) listener.log("画面停帧 " + FrameStallRecovery.STALL_MS / 1000
+                        + " 秒，正在请求关键帧恢复");
+                if (recovery.takeGiveUpNotice()) listener.log("连续 " + FrameStallRecovery.MAX_ATTEMPTS
+                        + " 次关键帧请求未收到新帧，暂停请求并等待画面恢复");
                 if ((voge==null || (pendingVoge==null && inFlight.isEmpty())) &&
                         (kcpRef==null || kcpRef.waitSnd()<256) && inFlight.size()<2 && FramePacing.shouldSubmit(now,nextFrame,lastSubmittedAt,source.hasFreshFrame(),fps)) {
-                    if(now>=nextSync) {Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);nextSync=now+500;}
                     long drawStartedNs=SystemClock.elapsedRealtimeNanos();
                     int input=source.draw(canvas,paint,submitted)?(gpu!=null?0:codec.dequeueInputBuffer(0)):-1;
                     if(input>=0) {
@@ -402,6 +408,13 @@ public final class MirrorSession {
                         if(kcpRef!=null){kcpRef.send(p);kcpRef.update(SystemClock.elapsedRealtime());}
                         else{if(video!=null)video.send(new DatagramPacket(p,p.length));packets[0]++;bytes[0]+=p.length;}
                     });frames++;
+                    long stallGap=recovery.frame(SystemClock.elapsedRealtime());
+                    if(stallGap>=0) {
+                        needRecoveryKey=true;
+                        needVogeKey=true;
+                        listener.log("画面恢复：停顿 "+stallGap+"ms，已请求关键帧");
+                    }
+                    if(key)needRecoveryKey=false;
                     long sentNs=SystemClock.elapsedRealtimeNanos(),sendElapsed=sentNs-sendStartedNs;
                     if(lastOutputNs>0)outputGapMaxNs=Math.max(outputGapMaxNs,sentNs-lastOutputNs);
                     lastOutputNs=sentNs;maxFrameBytes=Math.max(maxFrameBytes,data.length);if(key)keyCount++;
